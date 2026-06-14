@@ -1,0 +1,255 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum Role {
+  PLATFORM_ADMIN
+  ORGANIZATION_ADMIN
+  RECRUITER
+}
+
+enum InterviewStatus {
+  SCHEDULED
+  JOINING
+  WAITING
+  RECORDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum Recommendation {
+  STRONG_HIRE
+  HIRE
+  BORDERLINE
+  REJECT
+}
+
+model User {
+  id             String            @id @default(uuid())
+  email          String            @unique
+  name           String?
+  image          String?
+  role           Role              @default(RECRUITER)
+  organizationId String?
+  organization   Organization?     @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  auditLogs      AuditLog[]
+  notifications  Notification[]
+  recruiters     RecruiterProfile[]
+}
+
+model Organization {
+  id            String         @id @default(uuid())
+  name          String
+  logoUrl       String?
+  stripeId      String?        @unique
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  users         User[]
+  interviews    Interview[]
+  subscription  Subscription?
+  invoices      Invoice[]
+}
+
+model RecruiterProfile {
+  id             String       @id @default(uuid())
+  userId         String       @unique
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title          String?
+  department     String?
+  interviews     Interview[]
+}
+
+model Candidate {
+  id             String       @id @default(uuid())
+  name           String
+  email          String
+  phone          String?
+  resumeUrl      String?
+  resumeText     String?      // Extracted resume text for AI matching
+  skills         String[]
+  experience     Json?        // Structured experience
+  projects       Json?        // Structured projects
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  interviews     Interview[]
+}
+
+model Interview {
+  id                 String           @id @default(uuid())
+  organizationId     String
+  organization       Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  recruiterId        String
+  recruiter          RecruiterProfile @relation(fields: [recruiterId], references: [id])
+  candidateId        String
+  candidate          Candidate        @relation(fields: [candidateId], references: [id])
+  roleApplied        String
+  requiredSkills     String[]
+  meetLink           String
+  scheduledAt        DateTime
+  status             InterviewStatus  @default(SCHEDULED)
+  recordingUrl       String?
+  reportUrl          String?
+  startedAt          DateTime?
+  endedAt            DateTime?
+  durationSeconds    Int?
+  timeElapsedSeconds Int              @default(0)
+  
+  // Confidences and Analysis
+  candidateConfidence   Float         @default(0.0) // 0-100
+  interviewerConfidence Float         @default(0.0) // 0-100
+  recruiterOverride     Boolean       @default(false)
+  overallScore          Float         @default(0.0)
+  recommendation        Recommendation?
+  recommendationReason  String?
+  
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  
+  transcripts        TranscriptSegment[]
+  questions          Question[]
+  cheatingFlags      CheatingFlag[]
+  communicationScore CommunicationScore?
+  report             Report?
+}
+
+model TranscriptSegment {
+  id          String    @id @default(uuid())
+  interviewId String
+  interview   Interview @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+  startTime   Float     // Seconds from start
+  endTime     Float
+  speakerTag  String    // e.g. "SPEAKER_00", "SPEAKER_01"
+  speakerRole String    // "CANDIDATE", "INTERVIEWER", "UNKNOWN"
+  text        String
+  createdAt   DateTime  @default(now())
+}
+
+model Question {
+  id          String    @id @default(uuid())
+  interviewId String
+  interview   Interview @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+  text        String
+  type        String    // TECHNICAL, HR, BEHAVIORAL, APTITUDE, etc.
+  difficulty  String    // EASY, MEDIUM, HARD
+  startTime   Float
+  endTime     Float
+  answer      Answer?
+}
+
+model Answer {
+  id                String       @id @default(uuid())
+  questionId        String       @unique
+  question          Question     @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  text              String
+  startTime         Float
+  endTime           Float
+  
+  // Evaluations
+  technicalAccuracy Float?       // 0-10
+  depthOfKnowledge  Float?       // 0-10
+  communication     Float?       // 0-10
+  confidence        Float?       // 0-10
+  problemSolving    Float?       // 0-10
+  clarity           Float?       // 0-10
+  relevance         Float?       // 0-10
+  practicalExp      Float?       // 0-10
+  industryReadiness Float?       // 0-10
+  overallScore      Float?       // 0-10
+  
+  strengths         String[]
+  weaknesses        String[]
+  missedPoints      String[]
+  improvement       String[]
+  createdAt         DateTime     @default(now())
+}
+
+model CheatingFlag {
+  id          String    @id @default(uuid())
+  interviewId String
+  interview   Interview @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+  type        String    // SUSPICIOUS_PAUSE, COMPLEXITY_SHIFT, READING_PATTERN, COPY_PASTE
+  description String
+  timestamp   Float
+  confidence  Float     // 0-100
+  createdAt   DateTime  @default(now())
+}
+
+model CommunicationScore {
+  id                String    @id @default(uuid())
+  interviewId       String    @unique
+  interview         Interview @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+  confidence        Float     // 0-10
+  speechQuality     Float     // 0-10
+  fillersUsed       String[]  // List of detected fillers (um, ah, like)
+  clarity           Float     // 0-10
+  professionalism   Float     // 0-10
+  grammar           Float     // 0-10
+  overallCommScore  Float     // 0-10
+}
+
+model Report {
+  id              String      @id @default(uuid())
+  interviewId     String      @unique
+  interview       Interview   @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+  pdfUrl          String
+  resumeMatchScore Float
+  skillMatchScore Float
+  missingSkills   String[]
+  redFlags        String[]
+  consistencyScore Float
+  generatedAt     DateTime    @default(now())
+}
+
+model Subscription {
+  id             String       @id @default(uuid())
+  organizationId String       @unique
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  planType       String       // FREE, PRO, ENTERPRISE
+  status         String       // ACTIVE, CANCELED, PAST_DUE
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  interviewsCount    Int      @default(0)
+  storageUsedBytes   BigInt   @default(0)
+  aiCreditsUsed      Float    @default(0.0)
+  teamMembersCount   Int      @default(0)
+}
+
+model Invoice {
+  id             String       @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  amount         Float
+  currency       String       @default("USD")
+  status         String       // PAID, OPEN, VOID
+  pdfUrl         String?
+  paidAt         DateTime?
+  createdAt      DateTime     @default(now())
+}
+
+model Notification {
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title       String
+  message     String
+  isRead      Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+}
+
+model AuditLog {
+  id          String    @id @default(uuid())
+  userId      String?
+  user        User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action      String    // e.g. "CREATE_INTERVIEW", "DOWNLOAD_REPORT"
+  details     Json?
+  ipAddress   String?
+  createdAt   DateTime  @default(now())
+}
